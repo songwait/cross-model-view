@@ -1,0 +1,14 @@
+{
+  "name": "cross-model-view",
+  "description": "在聊天旁边实时显示本会话委派给另一家模型（Codex、agy）的运行过程与最终答复",
+  "owner": {
+    "name": "songwait"
+  },
+  "plugins": [
+    {
+      "name": "cross-model-view",
+      "source": "./",
+      "description": "在聊天旁边实时显示本会话委派给另一家模型（Codex、agy）的运行过程与最终答复"
+    }
+  ]
+}
