@@ -7,5 +7,6 @@
   },
   "homepage": "https://github.com/songwait/cross-model-view",
   "repository": "https://github.com/songwait/cross-model-view",
+  "license": "MIT",
   "types": "./types/index.d.ts"
 }
