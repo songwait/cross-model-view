@@ -3,7 +3,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Folds, Run, RunState } from '../types'
 
-// 读 cross-model-run.ps1 在 %TEMP%\cross-model-runs\<运行 id>\ 下写的三个文件
+// 读委派脚本在临时目录的 cross-model-runs/<运行 id>/ 下写的三个文件
 const PANE = 'cross-model-view'
 const TITLE = '异构委派'
 const MAX_DIRS = 30
@@ -27,6 +27,8 @@ const LOOK: Record<RunState, { mark: string; tone: 'claude' | 'success' | 'error
 type Head = Omit<Run, 'steps' | 'final'>
 type Content = Pick<Run, 'steps' | 'final'>
 type Meta = { head: Head; session: string; timeoutSec: number; out: string }
+/** 运行目录的根与路径分隔符 */
+type Place = { root: string; sep: string }
 
 type Step = {
   kind: 'say' | 'run' | 'think'
@@ -119,9 +121,22 @@ function toSteps(lines: readonly string[], via: string): Step[] {
   return steps
 }
 
+// Windows 脚本写在 %TEMP% 下，macOS 脚本写在 $TMPDIR 下
+async function findPlace($: EngineInterface): Promise<Place | undefined> {
+  const { platform } = await $.session.info()
+  if (platform === 'windows') {
+    const temp = await $.env.get('TEMP')
+
+    return temp === undefined ? undefined : { root: `${temp}\\cross-model-runs`, sep: '\\' }
+  }
+  const temp = (await $.env.get('TMPDIR')) ?? '/tmp'
+
+  return { root: `${temp.replace(/\/+$/, '')}/cross-model-runs`, sep: '/' }
+}
+
 async function readMeta(
   $: EngineInterface,
-  root: string,
+  place: Place,
   name: string,
   session: string,
   now: number,
@@ -129,7 +144,9 @@ async function readMeta(
   const kept = settled.get(name)
   if (kept !== undefined) return kept
   if ((skipped.get(name) ?? 0) >= 3) return undefined
-  const text = await $.fs.read(`${root}\\${name}\\meta.json`).catch(() => undefined)
+  const text = await $.fs
+    .read(`${place.root}${place.sep}${name}${place.sep}meta.json`)
+    .catch(() => undefined)
   const meta = text === undefined ? undefined : toMeta(text)
   if (meta === undefined) {
     // 还没写出或旧脚本留下的目录，最多试三次
@@ -153,17 +170,17 @@ async function readMeta(
   return live
 }
 
-async function readContent($: EngineInterface, root: string, meta: Meta): Promise<Content> {
+async function readContent($: EngineInterface, place: Place, meta: Meta): Promise<Content> {
   const kept = loaded.get(meta.head.id)
   if (kept !== undefined) return kept
-  const dir = `${root}\\${meta.head.id}`
-  const log = await $.fs.read(`${dir}\\steps.log`).catch(() => '')
+  const dir = `${place.root}${place.sep}${meta.head.id}`
+  const log = await $.fs.read(`${dir}${place.sep}steps.log`).catch(() => '')
   const steps = log
     .split(/\r?\n/)
     .filter(line => line !== '')
     .slice(-MAX_LINES)
   if (meta.head.state === 'running') return { steps, final: '' }
-  const out = meta.out === '' ? `${dir}\\out.md` : meta.out
+  const out = meta.out === '' ? `${dir}${place.sep}out.md` : meta.out
   const answer = await $.fs.read(out).catch(() => '')
   const final =
     answer.length > MAX_FINAL
@@ -176,15 +193,14 @@ async function readContent($: EngineInterface, root: string, meta: Meta): Promis
 }
 
 async function scan($: EngineInterface): Promise<void> {
-  const temp = await $.env.get('TEMP')
-  if (temp === undefined) return
-  const root = `${temp}\\cross-model-runs`
-  if (!(await $.fs.exists(root))) return
+  const place = await findPlace($)
+  if (place === undefined) return
+  if (!(await $.fs.exists(place.root))) return
   // 脚本用它进程继承的这个变量标记会话
   const session = (await $.env.get('CLAUDE_CODE_SESSION_ID')) ?? (await $.session.id())
   const now = await $.clock.now()
   const folded = await read($, folds)
-  const entries = await $.fs.list(root)
+  const entries = await $.fs.list(place.root)
   const names = entries
     .filter(entry => entry.kind === 'dir')
     .map(entry => entry.name)
@@ -195,11 +211,11 @@ async function scan($: EngineInterface): Promise<void> {
   const list: Run[] = []
   for (const name of names) {
     if (list.length >= MAX_RUNS) break
-    const meta = await readMeta($, root, name, session, now)
+    const meta = await readMeta($, place, name, session, now)
     if (meta === undefined) continue
     // 只读展开的运行的内容
     const content = isRunOpen(folded, meta.head, list.length)
-      ? await readContent($, root, meta)
+      ? await readContent($, place, meta)
       : { steps: [], final: '' }
     list.push({ ...meta.head, ...content })
   }
@@ -304,6 +320,9 @@ function titleOf(run: Run): string {
   if (target?.startsWith('commit:') === true) return `评审提交 ${target.slice(7, 14)}`
   const line = firstLine(run.prompt)
     .replace(/[A-Za-z]:\\[^\s"'`，。；：）)]+/g, path => path.slice(path.lastIndexOf('\\') + 1))
+    .replace(/(?<=^|[\s"'`(（])\/[^\s"'`，。；：）)]*\/[^\s"'`，。；：）)/]+/g, path =>
+      path.slice(path.lastIndexOf('/') + 1),
+    )
     .replace(/\s+/g, ' ')
     .trim()
 

@@ -4,7 +4,7 @@ Claude Code 的一个 mod：在聊天旁边开一个 **异构委派** 面板，�
 
 ## 数据来源
 
-面板自己不调任何一家的命令行，只读委派脚本 `cross-model-run.ps1`（skill `cross-model` 的一部分）为每次运行写在 `%TEMP%\cross-model-runs\<运行 id>\` 下的三个文件：
+面板自己不调任何一家的命令行，只读委派脚本（skill `cross-model` 的一部分，Windows 是 `cross-model-run.ps1`，macOS 是 `cross-model-run.zsh`）为每次运行写在运行目录下的三个文件。运行目录在 Windows 上是 `%TEMP%\cross-model-runs\<运行 id>\`，在 macOS 上是 `$TMPDIR/cross-model-runs/<运行 id>/`，面板按会话报的平台找：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -14,7 +14,7 @@ Claude Code 的一个 mod：在聊天旁边开一个 **异构委派** 面板，�
 
 命令的结果状态写在行尾的方括号里，各家用同一套词：`succeeded in <耗时>`、`exited <退出码> in <耗时>`、`failed`、`no result`。
 
-只显示 `meta.json` 里 `session` 等于当前会话 `CLAUDE_CODE_SESSION_ID` 的运行。改这三个文件的格式时，脚本、每家的 `vendors/<名字>/adapter.ps1`（过程行由它写）和 `hooks/register.tsx` 要一起改。
+只显示 `meta.json` 里 `session` 等于当前会话 `CLAUDE_CODE_SESSION_ID` 的运行。改这三个文件的格式时，两个平台的脚本、每家的 `vendors/<名字>/adapter.ps1` 与 `adapter.zsh`（过程行由它们写）和 `hooks/register.tsx` 要一起改。
 
 ## 安装
 

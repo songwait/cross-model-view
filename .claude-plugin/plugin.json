@@ -1,6 +1,6 @@
 {
   "name": "cross-model-view",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "在聊天旁边实时显示本会话委派给另一家模型（Codex、agy）的运行过程与最终答复",
   "author": {
     "name": "songwait"

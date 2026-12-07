@@ -2,7 +2,12 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 const SESSION = 'session-1'
-const ROOT = 'C:\\Temp\\cross-model-runs'
+
+// Where each platform's script writes its runs, and the variable it reads.
+const PLACES = {
+  windows: { env: { TEMP: 'C:\\Temp' }, root: 'C:\\Temp\\cross-model-runs', sep: '\\' },
+  macos: { env: { TMPDIR: '/var/folders/xy/T/' }, root: '/var/folders/xy/T/cross-model-runs', sep: '/' },
+} as const
 
 const PANE = {
   plugin: 'cross-model-view',
@@ -39,12 +44,13 @@ const STEPS = [
   '',
 ].join('\n')
 
-// What cross-model-run.ps1 leaves in each run's folder, as the mod reads it.
-function world(on: On, runs: readonly Run[]): void {
+// What the delegation script leaves in each run's folder, as the mod reads it.
+function world(on: On, runs: readonly Run[], platform: keyof typeof PLACES = 'windows'): void {
+  const { env, root, sep } = PLACES[platform]
   const files: Record<string, string | undefined> = {}
   for (const run of runs) {
-    const dir = `${ROOT}\\${run.id}`
-    files[`${dir}\\meta.json`] = JSON.stringify({
+    const dir = `${root}${sep}${run.id}`
+    files[`${dir}${sep}meta.json`] = JSON.stringify({
       id: run.id,
       session: run.session ?? SESSION,
       via: run.via ?? 'codex',
@@ -59,21 +65,24 @@ function world(on: On, runs: readonly Run[]): void {
       exit: run.state === 'done' ? 0 : null,
       elapsedSec: run.state === 'running' ? 0 : 53,
       tokens: '18,726',
-      out: `${dir}\\out.md`,
+      out: `${dir}${sep}out.md`,
       prompt: run.prompt ?? `审查 ${run.id}`,
     })
-    files[`${dir}\\steps.log`] = run.steps
-    files[`${dir}\\out.md`] = run.out
+    files[`${dir}${sep}steps.log`] = run.steps
+    files[`${dir}${sep}out.md`] = run.out
   }
 
   // Nothing sits beneath the plugin: each hook here stands for the engine.
-  mock.env(on, { TEMP: 'C:\\Temp', CLAUDE_CODE_SESSION_ID: SESSION })
+  mock.env(on, { ...env, CLAUDE_CODE_SESSION_ID: SESSION })
+  on('session.info', () => ({ value: { transcriptPath: '', platform } }))
   mock.clock(on, { now: 31000 })
   on('command.register', () => ({ value: { command: 'cross-model-view' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.status', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('fs.exists', (_, e) => ({ value: e.path === ROOT }))
+  // A path not absolute on this machine reaches the hooks prefixed with the working directory
+  const given = (path: string) => path.slice(Math.max(0, path.indexOf(root)))
+  on('fs.exists', (_, e) => ({ value: given(e.path) === root }))
   on('fs.list', () => ({
     value: runs.map(run => ({
       name: run.id,
@@ -84,7 +93,7 @@ function world(on: On, runs: readonly Run[]): void {
     })),
   }))
   on('fs.read', (_, e) => {
-    const text = files[e.path]
+    const text = files[given(e.path)]
     if (text === undefined) throw new Error(`ENOENT: ${e.path}`)
 
     return { value: text }
@@ -207,6 +216,38 @@ test('a run is titled by what it was asked, each path cut to its file name', asy
   expect(await shows(ui, /AppData/)).toBe(false)
   expect(await shows(ui, /第二行不该出现/)).toBe(false)
   await ui.unmount()
+})
+
+test("on macOS, runs are read from under TMPDIR and titled by file name", async ($, on) => {
+  const id = '20261207-160413-mac001'
+  world(
+    on,
+    [
+      {
+        id,
+        state: 'done',
+        steps: STEPS,
+        out: '核对了两次 token。',
+        prompt: '在 /Users/someone/repo/src/Grains/PlayerGrain.Session.cs 里找 Resume。\n第二行不该出现。',
+      },
+    ],
+    'macos',
+  )
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    expect(await shows(ui, /✓ 完成 · 53s · 18,726 tokens/)).toBe(true)
+    expect(await shows(ui, /核对了两次 token/)).toBe(true)
+    expect(await shows(ui, /在 PlayerGrain\.Session\.cs 里找 Resume。/)).toBe(true)
+    expect(await shows(ui, /someone/)).toBe(false)
+
+    await ui.press({ key: `steps:${id}` })
+    expect(await shows(ui, /带行号读取/)).toBe(true)
+    await ui.press({ key: `steps:${id}` })
+    await ui.unmount()
+  }
 })
 
 test('a run another session started is not shown', async ($, on) => {
